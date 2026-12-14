@@ -1,0 +1,91 @@
+# hongbao
+
+Install:
+
+```
+composer require rasuvaeff/hongbao
+```
+
+## Rules
+
+- PHP 8.3+, `declare(strict_types=1)`, no runtime dependencies.
+- Amounts are **integer fen** (分, 1/100 of a yuan): never floats — the
+  exact-sum guarantee relies on integer arithmetic.
+- A red envelope requires `count <= totalFen`: every part must be worth at
+  least 1 fen. `RedEnvelope` validates this in the constructor.
+- Contract of every splitter: parts sum to the total exactly, exactly
+  `count()` parts, each part in `[1 fen, total - count + 1 fen]`.
+- The default random source is the engine PHP considers cryptographically
+  secure. Inject a seeded `Random\Randomizer` for reproducible splits.
+- Changing the fen-only contract, the envelope constraints, or the draw
+  bound formula is a major version bump.
+
+## API
+
+### RedEnvelope — immutable amount + part count
+
+```php
+use Rasuvaeff\Hongbao\RedEnvelope;
+
+$envelope = new RedEnvelope(totalFen: 8_888, count: 8);
+
+$envelope->getTotalFen();            // 8888
+$envelope->getCount();               // 8
+
+$envelope->withTotalFen(9_999);      // new instance, revalidated
+$envelope->withCount(10);            // new instance, revalidated
+
+new RedEnvelope(totalFen: 5, count: 6);
+// throws InvalidArgumentException:
+// 'Count must not exceed the total: 6 parts cannot each get at least 1 fen out of 5'
+```
+
+### LuckyMoneySplitter — WeChat-style random split (拼手气红包)
+
+```php
+use Rasuvaeff\Hongbao\LuckyMoneySplitter;
+use Rasuvaeff\Hongbao\RedEnvelope;
+use Random\Engine\Mt19937;
+use Random\Randomizer;
+
+$envelope = new RedEnvelope(totalFen: 8_888, count: 8);
+
+// secure randomness by default
+$parts = (new LuckyMoneySplitter())->split($envelope);
+// [1234, 87, 2591, ...] — random, sums to 8888 exactly
+
+// reproducible: same seed, same parts
+$splitter = new LuckyMoneySplitter(new Randomizer(new Mt19937(2026)));
+$again = new LuckyMoneySplitter(new Randomizer(new Mt19937(2026)));
+$splitter->split($envelope) === $again->split($envelope); // true
+
+// replace the engine on an existing splitter
+$splitter = $splitter->withRandomizer(new Randomizer());
+```
+
+Each draw is uniform over `[1, 2 × ⌊remaining / parts left⌋ − 1]`, the last
+part takes the rest (the double-the-average method, 二倍均值法). One split
+advances the injected Randomizer's state: split from a fresh splitter or
+re-create it for a reproducible sequence.
+
+### EvenSplitter — deterministic equal split (普通红包)
+
+```php
+use Rasuvaeff\Hongbao\EvenSplitter;
+use Rasuvaeff\Hongbao\RedEnvelope;
+
+$parts = (new EvenSplitter())->split(new RedEnvelope(totalFen: 1_000, count: 3));
+// [334, 333, 333] — the one-fen remainder goes to the first parts
+```
+
+### EnvelopeSplitter — the shared interface
+
+```php
+use Rasuvaeff\Hongbao\EnvelopeSplitter;
+use Rasuvaeff\Hongbao\RedEnvelope;
+
+function payout(EnvelopeSplitter $splitter, RedEnvelope $envelope): array
+{
+    return $splitter->split($envelope); // list<int>, sum === totalFen, count parts
+}
+```
