@@ -117,12 +117,24 @@ jobs:
           key: composer-${{ runner.os }}-${{ hashFiles('**/composer.json') }}
           restore-keys: composer-${{ runner.os }}-
 
+      # roave/backward-compatibility-check 8.20+ pins "php": "~8.4.0 ||
+      # ~8.5.0", and every older roave version depends on the abandoned
+      # azjezz/psl monolith, whose whole installable range (>=1.5.0, <6.4.0,
+      # advisory PKSA-m8t6-hj2n-hhkz, 2026-10-28) is blocked by Composer's
+      # advisory policy with no patch ever coming. So on 8.3 roave is
+      # uninstallable and gets dropped instead of ignoring the advisory:
+      # the BC check has its own 8.5 job, where roave 8.27 resolves cleanly
+      # over the split php-standard-library/* packages.
+      - name: Drop roave/backward-compatibility-check on PHP 8.3
+        if: ${{ matrix.php == '8.3' }}
+        run: composer remove --dev --no-update --no-interaction roave/backward-compatibility-check
+
       # roave/backward-compatibility-check and maglnet/composer-require-checker
       # pin "php": "~8.4.0 || ~8.5.0", so on 8.6 they are dropped instead of
       # installing everything with --ignore-platform-req (which would also hide
       # a real runtime dependency that refuses 8.6). Neither is needed here:
       # the BC check has its own job, require-checker runs on 8.3-8.5. Remove
-      # this step once both allow 8.6. See docs/php-8.6-rollout-status.md.
+      # these steps once both allow 8.6. See docs/php-8.6-rollout-status.md.
       - name: Drop dev tools without PHP 8.6 support
         if: ${{ matrix.php == '8.6' }}
         run: >-
@@ -177,6 +189,13 @@ jobs:
           path: ${{ steps.composer-cache.outputs.dir }}
           key: composer-${{ runner.os }}-${{ hashFiles('**/composer.json') }}
           restore-keys: composer-${{ runner.os }}-
+
+      # PHP 8.3 + roave ^8.0 has no installable version: 8.20+ pins
+      # ~8.4.0 || ~8.5.0, and older versions sit on the abandoned azjezz/psl
+      # monolith, fully blocked by advisory PKSA-m8t6-hj2n-hhkz (2026-10-28).
+      # The BC check itself runs on 8.5.
+      - name: Drop roave/backward-compatibility-check (uninstallable on PHP 8.3)
+        run: composer remove --dev --no-update --no-interaction roave/backward-compatibility-check
 
       - name: Install dependencies
         run: composer update --prefer-lowest --prefer-stable --no-interaction --no-progress
